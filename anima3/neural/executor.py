@@ -852,7 +852,13 @@ class CombatExecutor:
             if _cursor(obs, 0, 1):
                 return self._throw(obs, now)
             return []
+        # The player may be poisoned or the round may enter Showdown after
+        # sampling. Recheck before sending and when the spell cursor arrives.
+        healing_blocked = obs.player.poisoned or self._state.get("showdown")
         if proc.stage == "new":
+            if healing_blocked and proc.name in ("heal", "greater_heal", "heal_potion"):
+                self._finish(now, False, "healing blocked before send", forced=True)
+                return []
             if proc.name == "hold":
                 self._stage("simple_wait", now, now + 0.15)
             elif proc.name in ACTION_NAMES[1:5]:
@@ -922,6 +928,10 @@ class CombatExecutor:
                 self._recovery_until = max(self._recovery_until, now + SPELL_RECOVERY)
                 self._event("cast_recovery_clock", now, spell=proc.spell,
                             cursor_at=now, ready_at=self._recovery_until)
+                if healing_blocked and SPELLS[proc.spell].kind == "heal":
+                    packets = self._wire({"type": "TargetCancel"}, now)
+                    self._finish(now, False, "healing blocked before target", forced=True)
+                    return packets
                 if self.hold_explosion and not proc.finisher and proc.spell == "explosion":
                     self._stage("dump_hold", now, self._recovery_until)
                     return []

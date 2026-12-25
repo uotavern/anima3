@@ -203,3 +203,53 @@ def test_burst_metrics_measure_observed_hits_and_potion_timeline():
     result = burst_metrics(rows)["1"]
     assert result["peakOneSecondDamage"] == 55
     assert result["potionCycles"] == [{"item": 10, "primeMs": 100, "throwMs": 3000, "explodeMs": 3800}]
+
+
+@pytest.mark.parametrize("distance", [4, 14])
+@pytest.mark.parametrize("mana", [12, 100])
+def test_poisoned_mage_cures_before_healing_or_priming_a_potion(distance, mana):
+    obs = world(distance=distance, hp=55, mana=mana)
+    obs.player.poisoned = True
+    for playbook in ("standard", "control", "interrupt", "poison", "sustain"):
+        verbs = menu(obs, {"playbook": playbook, "explosion_potions": True})
+        assert verbs[0].id == "cast:cure"
+        assert not any(v.id in ("cast:heal", "cast:greater_heal", "meditate") for v in verbs)
+
+
+def test_poison_without_cure_reagents_never_offers_a_blocked_heal():
+    from anima3.magic import GARLIC
+
+    obs = world(hp=20, mana=35)
+    obs.player.poisoned = True
+    obs.items = [it for it in obs.items if it.graphic != GARLIC]
+    assert not any(v.id in ("cast:cure", "cast:heal", "cast:greater_heal", "meditate")
+                   for v in menu(obs, {}))
+
+
+def test_showdown_during_scripted_heal_cancels_the_beneficial_cursor():
+    obs = world(hp=25)
+    memory = {}
+    proc = menu(obs, memory)[0].procedure(obs, memory)
+    assert next(proc) == {"type": "CastSpell", "spell": 29}
+    memory["showdown"] = True
+    cursor = world(target={"cursor_id": 3, "cursor_flag": 2, "target_type": 0})
+    assert proc.send(cursor) == {"type": "TargetCancel"}
+
+
+def test_heal_waits_past_unrelated_cursor_and_rechecks_poison():
+    obs = world(hp=25)
+    proc = menu(obs, {})[0].procedure(obs, {})
+    next(proc)
+    unrelated = world(target={"cursor_id": 3, "cursor_flag": 0, "target_type": 1})
+    assert proc.send(unrelated) is None
+    cursor = world(target={"cursor_id": 4, "cursor_flag": 2, "target_type": 0})
+    cursor.player.poisoned = True
+    assert proc.send(cursor) == {"type": "TargetCancel"}
+
+
+def test_scripted_heal_still_targets_self_when_legal():
+    obs = world(hp=25)
+    proc = menu(obs, {})[0].procedure(obs, {})
+    next(proc)
+    cursor = world(target={"cursor_id": 4, "cursor_flag": 2, "target_type": 0})
+    assert proc.send(cursor) == {"type": "TargetObject", "serial": 1}

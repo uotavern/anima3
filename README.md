@@ -323,6 +323,15 @@ resume offense at 60. During recovery the fighter treats urgent wounds or poison
 from a nearby opponent when there is room, and meditates or waits for mana. The thresholds
 scale down for smaller mana pools. A new round clears the recovery state.
 
+The journal referee tracks Showdown from the server's announced duration or
+the explicit transition, whichever arrives first. A 30-second warning alone
+does not disable healing. While poisoned, the scripted mage prioritizes Cure
+when available and skips healing spells, meditation and explosion potion
+openers. Both scripted and neural execution recheck healing when the target
+cursor arrives. A blocked beneficial cursor is cancelled. Neural interventions
+are logged. Changes to the executor and magic module change execution and
+teacher fingerprints, so use a fresh evaluation plan for this revision.
+
 ```bash
 uv run python -m anima3.duel --referee server --gm-user anima3gm5 --arena 2 \
     --a anima3m1:mage_a:jev --b anima3m2:mage_b:scripted \
