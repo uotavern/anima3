@@ -10,6 +10,7 @@ qwen = ["mlx-lm>=0.28"]
 jeff = ["typesafe-sdk>=0.7"]
 laya = ["laya>=0.3.3"]
 dev = ["pytest>=8", "ruff>=0.6"]
+video = ["playwright>=1.50", "imageio-ffmpeg>=0.6", "numpy>=2", "google-auth-oauthlib>=1.2", "requests>=2.32"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -26,4 +27,4 @@ build-backend = "setuptools.build_meta"
 include = ["anima3*"]
 
 [tool.setuptools.package-data]
-anima3 = ["personas/*.yaml"]
+anima3 = ["personas/*.yaml", "media/*.js"]
