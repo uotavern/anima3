@@ -304,3 +304,21 @@ def test_unknown_event_is_safe_for_validated_metrics():
     verified = validate(*encode(rows, meta))
     assert metrics(verified)['1']['damage'] == 0
     assert burst_metrics(verified)['1']['peakOneSecondDamage'] == 0
+
+
+@pytest.mark.parametrize("players", [
+    [{"serial": 2}, {"serial": 1}],
+    [{"serial": 1}, {"serial": 3}],
+    [{"serial": True}, {"serial": 2}],
+    [None, {"serial": 2}], [], None,
+])
+def test_manifest_seats_must_match_header_when_present(players):
+    rows, meta = fixture()
+    with pytest.raises(ValueError, match="manifest participants"):
+        validate(*encode(rows, {**meta, "players": players}))
+
+
+def test_manifest_matches_serials_independently_of_display_names():
+    rows, meta = fixture()
+    meta["players"] = [{"serial": 1, "name": "A"}, {"serial": 2, "name": "B"}]
+    assert validate(*encode(rows, meta)) == rows

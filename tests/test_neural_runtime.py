@@ -464,3 +464,25 @@ def test_potion_landing_follows_mobile_then_visible_ground_position():
     escaped.player.pos = Pos(100, 94)
     escaped.items.append(Item(7999, 0x0F0D, 1, Pos(100, 97), None, 0, 3))
     assert not ex.defend_potions(escaped, 1.8)[0]
+
+
+@pytest.mark.parametrize("name", ["heal", "greater_heal", "heal_potion"])
+def test_poison_between_selection_and_send_blocks_healing(name):
+    obs = observation(hp=35)
+    ex = executor(obs)
+    assert ex.start(name, obs, 0)
+    obs.player.poisoned = True
+    assert ex.tick(obs, 0.1) == []
+    assert not ex.busy
+    assert any(e["type"] == "safety_intervention" for e in ex.drain_events())
+
+
+def test_showdown_during_heal_only_cancels_owned_beneficial_cursor():
+    obs = observation(hp=35)
+    ex = executor(obs)
+    assert ex.start("greater_heal", obs, 0)
+    assert ex.tick(obs, 0) == [{"type": "CastSpell", "spell": 29}]
+    ex.observe(obs, {"phase": "Fighting", "opponent": 2, "showdown": True}, now=0.5)
+    assert ex.tick(observation(hp=35, cursor=(0, 1, 5)), 0.6) == []
+    assert ex.tick(observation(hp=35, cursor=(2, 0, 6)), 1.6) == [{"type": "TargetCancel"}]
+    assert not ex.busy

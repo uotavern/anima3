@@ -170,6 +170,8 @@ def simulator_record(plan: SimulatorEvaluationPlan, policy_sha: str, games: list
         planned = (style, seed, side)
         if (
             not isinstance(game, dict)
+            or type(game.get("seed")) is not int
+            or type(game.get("side")) is not int
             or (game.get("style"), game.get("seed"), game.get("side")) != planned
         ):
             raise SimulatorRefused("simulator game does not match its planned fixture")
@@ -218,8 +220,16 @@ def _check_record(plan: SimulatorEvaluationPlan, evaluation, expected_sha: str) 
         raise SimulatorRefused("simulator evaluation names other simulator or teacher code")
     if evaluation.get("policy_sha") != expected_sha:
         raise SimulatorRefused("simulator evaluation policy SHA-256 differs from the plan")
+    if (
+        evaluation.get("sampling") != plan.sampling
+        or type(evaluation.get("max_steps")) is not int
+        or evaluation["max_steps"] != plan.max_steps
+        or evaluation.get("simulator_only") is not True
+        or evaluation.get("real_server_strength_established") is not False
+    ):
+        raise SimulatorRefused("simulator settings or scope differ from the plan")
     planned = {
-        (opponent, fixture): (seed, SIDES[side])
+        (opponent, fixture): (seed, SIDES[side], side)
         for opponent, _ in plan.styles()
         for fixture, seed, side in plan.fixtures(opponent)
     }
@@ -227,8 +237,15 @@ def _check_record(plan: SimulatorEvaluationPlan, evaluation, expected_sha: str) 
     if not isinstance(rows, list) or len(rows) != len(planned):
         raise SimulatorRefused("simulator evaluation must hold exactly the planned games")
     for row in rows:
-        key = (row.get("opponent"), row.get("fixture")) if isinstance(row, dict) else None
-        if planned.get(key) != (row.get("seed"), row.get("side")):
+        if (
+            not isinstance(row, dict)
+            or not isinstance(row.get("opponent"), str)
+            or type(row.get("fixture")) is not int
+            or type(row.get("seed")) is not int
+            or type(row.get("sim_side")) is not int
+            or planned.get((row["opponent"], row["fixture"]))
+            != (row["seed"], row.get("side"), row["sim_side"])
+        ):
             raise SimulatorRefused("simulator row does not match its planned seed and seat")
 
 

@@ -101,3 +101,42 @@ def test_a_disturbed_magic_reflection_is_not_retried_at_once():
     assert result == "timeout" and memory["reflect_at"] == 100
     reflect_due = memory["tick"] + 10 - memory["reflect_at"] > 60
     assert spell_order("sustain", 1.0, False, False, False, reflect_due)[0] == "energy_bolt"
+
+
+def test_server_duel_distinguishes_countdown_from_showdown_and_resets_each_round():
+    from types import SimpleNamespace
+
+    from anima3.duel import ServerDuel
+
+    def fighter(name, serial):
+        return SimpleNamespace(serial=serial, persona=SimpleNamespace(name=name),
+                               agent=SimpleNamespace(journal_log=[], journal_seq=0, memory={}))
+    a, b = fighter("Ilse", 1), fighter("Torvald", 2)
+    duel = ServerDuel(a, b, 3, "5x-mage")
+
+    def announce(text):
+        for fx in (a, b):
+            fx.agent.journal_log.append((0, 0, "[Duel] " + text))
+            fx.agent.journal_seq += 1
+        duel.step(now=10)
+
+    transition = "SHOWDOWN! Healing spells, bandages, heal potions and HP regeneration are disabled until this round ends."
+    for n in (1, 2):
+        announce(f"Round {n} of 3 begins in 1...")
+        announce("FIGHT!")
+        assert duel.state == "fighting"
+        announce("Showdown in 30 seconds! Healing will be disabled.")
+        assert not any(f.agent.memory.get("showdown") for f in (a, b))
+        announce("Showdown in 45 seconds: no HP healing or regeneration. Round limit: 90 seconds.")
+        duel.step(now=54.99)
+        assert not any(f.agent.memory.get("showdown") for f in (a, b))
+        if n == 1:
+            duel.step(now=55)
+        else:
+            announce(transition)
+        assert all(f.agent.memory.get("showdown") for f in (a, b))
+        if n == 1:
+            announce("Round 1: Ilse defeats Torvald (hp 10%, 200 seconds).")
+            assert not any(f.agent.memory.get("showdown") for f in (a, b))
+    announce("Match aborted: interruption.")
+    assert not any(f.agent.memory.get("showdown") for f in (a, b))

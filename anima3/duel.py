@@ -277,6 +277,9 @@ class ServerDuel:
         self.pos: dict[int, int] = {a.serial: 0, b.serial: 0}   # lines consumed per fighter, by SEQUENCE
         self.lost: int = 0                                       # lines that scrolled out before we read them
         self.recent: list[str] = []                              # both fighters receive every line: skip the twin
+        self.journal_round = {a.serial: 0, b.serial: 0}
+        self.phase_cues: set[tuple[int, str]] = set()
+        self.showdown_at: float | None = None
         self.tries = 0
         self.error: str | None = None
         self.state = "idle"
@@ -297,13 +300,28 @@ class ServerDuel:
             self.pos[fx.serial] = seq
             for t, ser, text in fresh:
                 m = DUEL_LINE.match(text.strip())
-                if m and m.group(1) not in self.recent:
-                    self.recent.append(m.group(1))
+                if not m:
+                    continue
+                line = m.group(1)
+                # Both journals repeat identical phase messages every round.
+                # Bind them to the countdown seen by that journal, including
+                # when one fighter reports a batch later than the other.
+                countdown = re.match(r"^Round (\d+) of \d+ begins in ", line)
+                if countdown:
+                    self.journal_round[fx.serial] = int(countdown[1])
+                if line.lower().startswith(("fight!", "showdown!", "showdown in ")):
+                    cue = (self.journal_round[fx.serial], line)
+                    if cue not in self.phase_cues:
+                        self.phase_cues.add(cue)
+                        out.append(line)
+                elif line not in self.recent:
+                    self.recent.append(line)
                     del self.recent[:-8]
-                    out.append(m.group(1))
+                    out.append(line)
         return out
 
-    def step(self) -> None:
+    def step(self, now: float | None = None) -> None:
+        now = time.monotonic() if now is None else now
         mine = (self.a.persona.name.lower(), self.b.persona.name.lower())
         for line in self.lines():
             low = line.lower()
@@ -317,16 +335,27 @@ class ServerDuel:
                 self.accepter.body.act({"type": "Say", "text": "[Accept"})
                 self.state = "accepted"
             elif low.startswith("fight"):
+                self.showdown_at = None
                 for fx, other in ((self.a, self.b), (self.b, self.a)):
                     won = lambda who: sum(1 for r in self.rounds_done if re.match(rf"^Round \d+: {re.escape(who)} defeats", r))
+                    fx.agent.memory.pop("showdown", None)
                     fx.agent.memory["duel_round"] = len(self.rounds_done) + 1
                     fx.agent.memory["duel_score"] = (won(fx.persona.name), won(other.persona.name))
                     fx.agent.memory["duel_opponent"] = other.serial
                 self.state = "fighting"
+            elif self.state == "fighting" and low.startswith("showdown"):
+                # ServUO enforces the threshold before its next announcement
+                # tick. Use only a declared duration, never a hardcoded clock.
+                timing = re.match(r"showdown in ([0-9]{1,6}) seconds: no hp healing", low)
+                if low.startswith("showdown!"):
+                    self.showdown_at = now
+                elif timing and self.showdown_at is None:
+                    self.showdown_at = now + int(timing[1])
             elif re.match(r"^round \d+: ", low):                       # "Round 1: Kael defeats Rook (...)"
                 self.rounds_done.append(line)
                 for fx in (self.a, self.b):
                     fx.agent.memory.pop("duel_opponent", None)
+                    fx.agent.memory.pop("showdown", None)
                     fx.agent.memory.pop("mana_recovery", None)
                     fx.agent.memory.pop("meditate_after", None)
                 self.state = "between"
@@ -334,6 +363,7 @@ class ServerDuel:
                 self.match = line
                 for fx in (self.a, self.b):
                     fx.agent.memory.pop("duel_opponent", None)
+                    fx.agent.memory.pop("showdown", None)
                 self.state = "done"
             elif ("is busy" in low or low.startswith(("all arenas are busy", "no pending")) or "is already in a match" in low) and self.tries < 60:
                 self.state = "retry"          # the ring has not finished clearing: challenge again shortly
@@ -341,6 +371,12 @@ class ServerDuel:
             elif low.startswith(("cannot start", "unknown rule", "rounds must", "staff only")):
                 self.match = "ERROR: " + line
                 self.state = "done"
+
+        if self.state != "fighting":
+            self.showdown_at = None
+        elif self.showdown_at is not None and now >= self.showdown_at:
+            for fx in (self.a, self.b):
+                fx.agent.memory["showdown"] = True
 
     def challenge(self) -> None:
         self.tries += 1

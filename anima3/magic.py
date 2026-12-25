@@ -92,6 +92,8 @@ def has_reagents(obs: Observation, spell: Spell) -> bool:
 
 def cast_proc(spell: Spell, target_serial: int):
     def proc(obs0, memory):
+        if spell.kind == "heal" and (obs0.player.poisoned or memory.get("showdown")):
+            return "healing blocked"
         mana0 = obs0.player.mana
         if spell.key == "magic_reflection":    # an attempt restarts the clock: a reflection the opponent's
             memory["reflect_at"] = memory.get("tick", 0)   # arrows keep disturbing was retried forever
@@ -106,11 +108,21 @@ def cast_proc(spell: Spell, target_serial: int):
                     if c in cl:
                         return v
                 if obs.pending_target:
-                    break
+                    if spell.kind != "heal":
+                        break
+                    # Never spend an unrelated cursor on the heal, even when
+                    # the player recovers before the expected cursor arrives.
+                    cursor = (obs.target_cursor_flag, obs.target_cursor_type)
+                    if cursor in ((2, 0), (None, None)):
+                        if obs.player.poisoned or memory.get("showdown"):
+                            if cursor == (2, 0):
+                                yield {"type": "TargetCancel"}
+                            return "healing blocked"
+                        break
                 if time.monotonic() >= deadline:
-                    break
+                    return "no cursor"
                 obs = yield None
-            if not obs.pending_target:
+            else:
                 return "no cursor"
             obs = yield target_object(target_serial)
         low = mana0
@@ -260,7 +272,7 @@ def mage_verbs(obs: Observation, f, memory: dict, threat) -> list:
 
     def cast(key: str, why: str = "") -> None:
         s = SPELLS[key]
-        if memory.get("showdown") and s.kind == "heal":
+        if s.kind == "heal" and (memory.get("showdown") or p.poisoned):
             return
         if mana >= s.mana and has_reagents(obs, s) and not any(a.id == f"cast:{key}" for a in out):
             tgt = p.serial if s.kind in SELF_TARGET else threat.serial
@@ -292,11 +304,14 @@ def mage_verbs(obs: Observation, f, memory: dict, threat) -> list:
             return [Affordance("meditate", "Meditate to rebuild mana.",
                                procedure=meditate_proc(threat.serial))]
         return [Affordance("recover:mana", "Hold position while mana regenerates.")]
+    # ServUO rejects healing through poison. Keep the historical playbook
+    # order intact, but prioritize a legal cure before openers and potions.
+    if p.poisoned:
+        memory["opening_abandoned"] = True
+        cast("cure")
     if threat.distance > 10:
         if hp < 0.5:
             cast("greater_heal")
-        if p.poisoned:
-            cast("cure")
         if out:
             return out
         # Large native arenas can spawn opponents beyond spell range. Move one
@@ -329,7 +344,7 @@ def mage_verbs(obs: Observation, f, memory: dict, threat) -> list:
                 and has_reagents(obs, SPELLS["explosion"]) and has_reagents(obs, SPELLS[finisher])):
             return [Affordance(f"cast:combo-{finisher}", "Time Explosion, an explosion potion and " + finisher + " together.",
                                procedure=burst_proc(potion.serial, threat.serial, finisher))]
-    if (memory.get("explosion_potions") and not obs.pending_target and hp >= 0.5
+    if (memory.get("explosion_potions") and not obs.pending_target and not p.poisoned and hp >= 0.5
             and 2 <= threat.distance <= 10
             and memory.get("tick", 0) >= memory.get("potion_after", 0)):
         potion = next((i for i in obs.own_pack() if i.graphic == 0xF0D), None)
@@ -342,7 +357,7 @@ def mage_verbs(obs: Observation, f, memory: dict, threat) -> list:
     for key in spell_order(playbook, hp, p.poisoned, getattr(threat, "paralyzed", False), getattr(threat, "poisoned", False), reflect_due):
         cast(key, why.get(key, ""))
     meditate_below = 0.6 if playbook in ("sustain", "interrupt") else 0.4
-    if (mana < meditate_below * max(1, p.mana_max) and threat.distance >= MEDITATION_DISTANCE
+    if (not p.poisoned and mana < meditate_below * max(1, p.mana_max) and threat.distance >= MEDITATION_DISTANCE
             and time.monotonic() >= memory.get("meditate_after", 0)):
         out.append(Affordance("meditate", f"Meditate to recover mana ({mana}/{p.mana_max}); the opponent is {threat.distance} tiles off.",
                               procedure=meditate_proc()))
