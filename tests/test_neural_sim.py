@@ -1245,3 +1245,40 @@ def test_gate_opponent_order_must_name_exactly_the_plan_opponents():
     assert list(selection_gate(plan.evaluation, incumbent, candidate)["opponents"]) == sorted(
         labels
     )
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("sampling", "greedy"),
+        ("max_steps", 1199),
+        ("max_steps", 1200.0),
+        ("simulator_only", 1),
+        ("real_server_strength_established", True),
+        ("rows", None),
+        ("sim_side", 1),
+        ("sim_side", False),
+        ("seed", 3_600_000_000.0),
+        ("opponent", []),
+    ],
+)
+def test_simulator_gate_refuses_inconsistent_record(field, value):
+    plan = sim_plan()
+    incumbent, candidate = records(plan, lambda s, f: 0, lambda s, f: 1)
+    if field == "rows":
+        candidate["rows"][0] = value
+    elif field in candidate:
+        candidate[field] = value
+    else:
+        candidate["rows"][0][field] = value
+    with pytest.raises(SimulatorRefused):
+        simulator_gate(plan, incumbent, candidate)
+
+
+@pytest.mark.parametrize("field,value", [("side", False), ("seed", 3_600_000_000.0)])
+def test_simulator_record_requires_integer_seeds_and_seats(field, value):
+    plan = sim_plan()
+    rows = games(plan, lambda s, f: 1)
+    rows[0][field] = value
+    with pytest.raises(SimulatorRefused, match="planned fixture"):
+        simulator_record(plan, CANDIDATE, rows)
