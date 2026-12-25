@@ -88,6 +88,15 @@ def validate(data, metadata):
                        and p["serial"] > 0 for p in players)
             or players[0]["serial"] == players[1]["serial"]):
         raise ValueError("invalid replay participants")
+    # Older receipts omit the roster. When supplied, the seat order binds
+    # scores to serials, even for draws where the winner cannot disambiguate.
+    if "players" in metadata:
+        seats = metadata["players"]
+        if (not isinstance(seats, list) or len(seats) != 2
+                or not all(isinstance(p, dict) and type(p.get("serial")) is int
+                           and p["serial"] == player["serial"]
+                           for p, player in zip(seats, players))):
+            raise ValueError("manifest participants disagree with replay header")
     if (metadata.get("complete") is not True or end.get("complete") is not True
             or any(type(part.get("dropped", 0)) is not int or part.get("dropped", 0) != 0
                    for part in (metadata, end))):
